@@ -209,9 +209,12 @@ Use MCP `execute_command` for engine commands `prop.set`, `prop.addKey`, `keys.s
 `keys.select` with `timeBase: "layer" | "comp"`; omitted means `layer`. The convenience tools
 `set_property` and `add_keyframe` take the same `timeBase` (layer time when omitted). The input base applies to
 both `keys.set.time` and `newTime`, and to every `keys.select.keys[].time`.
-Omitted `prop.set` or `prop.addKey` times use the target comp's CTI. Supplied write times snap
+Omitted `prop.set` or `prop.addKey` times use the target comp's CTI. By default, supplied write times snap
 to its nearest comp frame before conversion to stored layer time, including stretched or
-reversed layers; existing `keys.set` neighbor constraints and roving adjustment still apply.
+reversed layers. For subframe keys, use `execute_command` with `prop.addKey` and
+`snapToFrame: false`. With that option and an explicit `timeBase`, the command also returns the
+zero-based `index` of the inserted or replaced key. Existing `keys.set` neighbor constraints and
+roving adjustment still apply.
 
 Explicit bases add timing metadata to mutation replies; `keys.select` reports timing in
 `keys[]` for the resulting selection. Returned key `time` and `layerTime` are layer seconds;
@@ -220,6 +223,11 @@ their existing JSON value/count replies even outside the active range. Timing me
 carries outside-range warnings; the existing objects from `keys.set` and `prop.get.keys[]`
 also report both bases and warnings. `prop.get.time` is comp seconds. Separated Position
 `prop.set` retains per-axis replies; for these commands, `path` or `prop` identifies a property, not a group.
+
+On a stretched layer, `compTime` and a script's `keyTime(i)` are approximate when no comp
+tick maps to the stored layer tick. Adjacent keys can then share a comp time. To edit one
+key, pass its `layerTime` as `time` to `keys.set` with `timeBase: "layer"`. In a script,
+use `setValueAtKey(i, value)` with the key's one-based index.
 
 Set offsets with `layer.timing {layer, start: 10.5}`; `in`, `out` and `delta` also use comp seconds; `inDelta` / `outDelta` trim each layer from its own in/out point.
 For an unstretched layer starting at 10.5 s in a 30 fps comp,
@@ -256,7 +264,7 @@ Short recipes; every step is one tool call.
 | Inspect a layer | `get_layer {"layer":2,"flat":true}` (every property with its `path`, value, key count) |
 | Check the result | `render_frame {"time":1.5,"max_side":640}`; in bridge mode `screenshot {"panel":"Timeline"}` |
 | Undo a mistake | `undo {}`, or `history {}` then `history {"goto": n}` |
-| Missing media after opening | `execute_command footage.check {"wait":true}` → `{checked, missing, probed}`; then `file.findMissing {"what":"footage"}` |
+| Missing media after opening | `execute_command footage.check {"wait":true}` → `{checked, missing, probed}` (and `errors`: files that are there but can't be read); then `file.findMissing {"what":"footage"}` |
 | Save | `save_project {"path":"out.ecproj"}` |
 
 The desktop app checks footage in the background after every open (a "Checking footage" job in
@@ -269,7 +277,8 @@ Things that tripped up a long agent-driven session (a multi-scene 3D piece built
 - **Layer time vs comp time.** `add_keyframe` and `set_property` with `time` take layer time;
   `get_property` and `render_frame` take comp time. Those tools and the engine keyframe commands
   default to layer time; pass `timeBase: "comp"` to supply comp seconds on offset or
-  stretched layers. `run_script`'s `setValueAtTime` and `keyTime` also use comp time. Without an
+  stretched layers. In `run_script`, `setValueAtTime`, `setValuesAtTimes` and `addKey` keep
+  subframe times in comp seconds, the same time base that `keyTime` returns. Without an
   explicit engine time base, subtract the layer's start time before keying an unstretched layer
   ([#257](https://github.com/storytold/effectcraft/issues/257)).
 - **Moving a layer in time.** `execute_command layer.timing {"layers":["Scene 2"],"start":5.1}` sets
@@ -411,7 +420,9 @@ build real projects through these interfaces; they are worked examples of everyt
   length). See [footage.md](footage.md).
 * **Colour of footage**: `file.interpretFootage {"items":[id], "preserveRgb":true}` is Interpret
   Footage ▸ Preserve RGB: the file's values unconverted (float EXRs stay linear), for a
-  per-layer OCIO conversion or data passes.
+  per-layer OCIO conversion or data passes. `"toneMapHdr"` is Tone Map HDR to SDR: Rec. 2100 HLG
+  footage (phone HDR video; on when it imports, and when `colorProfile` moves other footage to
+  `rec2100hlg` without it) shown as an SDR display shows it.
 * **OCIO effects**: with Configuration ▸ Custom, `configFile` is a `.ocio` path or the config's
   text; `effect.warning {layer, effect}` says what Effect Controls warns about (a config it
   can't read, a colour space it lacks, transforms that pass colours through) or `null`.
@@ -963,8 +974,9 @@ effectcraft-cli script tweak.jsx --bridge 9877              # against the live a
 
 `writeLn`/`$.writeln`/`alert` output is printed, then the value of the last expression. A script
 error exits with status 1 and `file:line:col: message`. Scripts may read files only in the
-project's folder and may not write files or use the network unless the user turns on Preferences ▸
-Scripting & Expressions ▸ Allow Scripts to Write Files and Access Network.
+project's folder and what the user picks in the script's own file dialogs, and may not write
+files or use the network unless the user turns on Preferences ▸ Scripting & Expressions ▸ Allow
+Scripts to Write Files and Access Network.
 
 `file.exportLottie` returns `{path, bytes, warnings}`: the warnings list every feature Lottie
 cannot express (most effects, cameras and lights, layer styles, audio, video footage…), so an
